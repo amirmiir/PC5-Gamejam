@@ -1,0 +1,18 @@
+[project]
+name = "pc5-gamejam"
+version = "0.1.0"
+description = "Game jam PC5: 'Tres personas hacen un tigre' (PyGame)"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "pygame>=2.6",
+    "numpy>=1.26",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
