@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 dist/
 build/
+settings.json
+progress.json
+progress.tmp
