@@ -265,12 +265,15 @@ def actor(who: str, mood: str) -> dict[tuple[str, str], Clip]:
     return _actors[key]
 
 
-def bust(who: str, mood: str) -> pygame.Surface:
-    """The bust for `who` in `mood`, BUST_SIZE: `bust_<who>.png` fitted to the slot, else the cape."""
+def bust(who: str, mood: str, arm: str | None = None) -> pygame.Surface:
+    """The bust for `who` in `mood`, BUST_SIZE: `bust_<who>.png` fitted to the slot, else the cape.
+    With `arm` ("new" or "old", once they have one), `bust_<who>_<arm>.png` if it exists."""
     global _bust_index
-    key = (who, mood)
+    key = (who, mood, arm)
     if key not in _busts:
-        image = art.load(f"bust_{who}", mood, TINTS.get(who))
+        image = art.load(f"bust_{who}_{arm}", mood, TINTS.get(who)) if arm else None
+        if image is None:
+            image = art.load(f"bust_{who}", mood, TINTS.get(who))
         if image is not None:
             _busts[key] = fit(image)
         else:

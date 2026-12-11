@@ -372,3 +372,18 @@ def test_the_bench_arms_keep_more_detail_than_the_busts():
         grid = [[image.get_at_mapped((x, y)) for x in range(image.get_width())] for y in range(200)]
         assert {i for row in grid for i in row} <= {0, 1, 2, 3, config.TRANSPARENT_INDEX}, name
         assert any(grid[y][x] != grid[y - y % 4][x - x % 4] for y in range(200) for x in range(image.get_width())), name
+
+
+def test_once_they_have_an_arm_their_bust_wears_it():
+    s = GameState()
+    assert stage.arm_of("soldier", s) is None and stage.arm_of("elder", s) is None
+    s.first, s.soldier_served = "soldier", True
+    assert stage.arm_of("soldier", s) == "new"
+    s.elder_served = True
+    assert stage.arm_of("elder", s) == "old"            # the repaired spare
+    assert stage.arm_of("rebel", s) is None
+    for who in ("soldier", "elder"):
+        for arm in ("new", "old"):
+            assert art.load(f"bust_{who}_{arm}") is not None, (who, arm)
+            assert figures.bust(who, "day", arm).get_size() == figures.BUST_SIZE
+        assert figures.bust(who, "day", "new") is not figures.bust(who, "day")

@@ -14,9 +14,10 @@ chip HUD as the dialogue scenes; the minigames draw the rest.
 import dataclasses
 import math
 
+import numpy as np
 import pygame
 
-from game import (backdrop, config, dialogue, difficulty, figures, flow, fonts, hud, mainmenu, newspaper,
+from game import (art, backdrop, config, dialogue, difficulty, figures, flow, fonts, hud, mainmenu, newspaper,
                   rules, script, stage, uikit)
 from game.rules import COMPANION, ELDER, PAPER, REBEL, SOLDIER
 from game.state import GameState
@@ -55,6 +56,54 @@ PORTRAIT_SCALE, PORTRAIT_X = 2, 20
 PORTRAIT_BOTTOM = dialogue.BOXES["dialogue"].bottom  # y 328
 BOX_SHADE = (110, 110, 110)  # what the box does to what's behind it: ×0.43, a dark see-through
 TAG_X, TAG_RISE = 9, 6  # the place tag on a narrator box: 9 px in, its top 6 px above the box
+# The witness: the soldier's companion never speaks, but he is in the room on every page of the
+# scenes that stage him (stage.present). Same scale and bottom edge as the speaker, on the right,
+# behind the speaker and behind the box.
+WITNESS = COMPANION
+WITNESS_RIGHT = 460     # his right edge: his own pixels, not the empty sides of the 146 px slot
+WITNESS_MIRROR = False  # bust_companion.png already faces left, toward the speaker (the photo's nose
+                        # points left): flipping it would turn him away. True if the art is redrawn
+WITNESS_DIM_SCENES = frozenset({"D1_SOLDIER", "DECISION"})  # in the background there; full in
+                                                            # REFUSAL and BOTH_REFUSED (he saw it all)
+DIM_INDEX = np.arange(256, dtype=np.uint8)  # mainmenu.DIM as one lookup: 1→0, 2→1, 3→2, 4→1
+for _old, _new in mainmenu.DIM:
+    DIM_INDEX[_old] = _new
+del _old, _new
+
+
+def index_dimmed(indexed: pygame.Surface) -> pygame.Surface:
+    """An 8-bit surface one step darker, on its indices (DIM_INDEX); 0, 5 and above stay."""
+    out = indexed.copy()
+    pixels = pygame.surfarray.pixels2d(out)
+    pixels[:] = DIM_INDEX[pixels]
+    del pixels
+    return out
+
+
+def _art_file(art_id: str) -> pygame.Surface | None:
+    try:
+        return pygame.image.load(str(art.path(art_id)))
+    except (pygame.error, OSError, ValueError):  # missing, unreadable, or not an image (as art.load)
+        return None
+
+
+def dimmed_bust(who: str, mood: str, arm: str | None = None) -> pygame.Surface:
+    """figures.bust(who, mood, arm) one step darker, with no alpha. The step is taken on the art's
+    indices before the mood and the person's tint color them, so he keeps his tint: the same source
+    and the same recolor as figures.bust (bust_<who>_<arm>.png or bust_<who>.png fitted, else the
+    cape). Art that isn't indexed has no indices and no tint: its palette colors, if any, are swapped
+    as mainmenu.dim does to a page."""
+    tint = figures.TINTS.get(who)
+    raw = _art_file(f"bust_{who}_{arm}") if arm else None
+    if raw is None:
+        raw = _art_file(f"bust_{who}")
+    if raw is None:
+        return art.recolor(index_dimmed(figures.bust_frame()), mood, tint)
+    if art.is_indexed(raw):
+        return figures.fit(art.recolor(index_dimmed(raw), mood, tint))
+    out = figures.bust(who, mood, arm).copy()
+    mainmenu.dim(out, art.palette(mood))
+    return out
 
 
 def triangle(canvas, color, x: int, y: int, down: bool = True, rows: int = 4) -> None:
@@ -134,16 +183,17 @@ class TextUI:
         canvas.blit(font.render(string, True, color), pos)
 
     def draw(self, canvas: pygame.Surface, scene: str, s: GameState, selected: int, page: int = 0,
-             typing: float = math.inf) -> None:
+             typing: float = math.inf, options: bool = True) -> None:
         """A scene that is not a minigame: the title screen, the newspaper, or the dialogue box.
-        `typing` is how long the page has been writing itself, in seconds (all of it by default)."""
+        `typing` is how long the page has been writing itself, in seconds (all of it by default).
+        `options` False: the last page shows none (a minigame's intro page, script.MINIGAME_INTRO)."""
         self.settings_rect = None
         if scene == flow.START:
             self.draw_title(canvas, scene, s, selected, page, typing)
         elif self.is_newspaper(scene, s):
             self.draw_newspaper(canvas, scene, s)
         else:
-            self.draw_dialogue(canvas, scene, s, selected, page, typing)
+            self.draw_dialogue(canvas, scene, s, selected, page, typing, options)
 
     # Paging and the page arrow's blink.
 
@@ -201,7 +251,7 @@ class TextUI:
         who = stage.speaker(scene, state)
         if who is None:
             return None
-        bust = figures.bust(who, stage.mood_of(scene, state))
+        bust = figures.bust(who, stage.mood_of(scene, state), stage.arm_of(who, state))  # with their arm, once fitted
         key = (who, id(bust))
         if key not in self.portraits:
             big = pygame.transform.scale_by(bust, PORTRAIT_SCALE)
@@ -210,6 +260,36 @@ class TextUI:
             self.portraits[key] = big
         big = self.portraits[key]
         pos = (PORTRAIT_X, PORTRAIT_BOTTOM - big.get_height())
+        canvas.blit(big, pos)
+        return pygame.Rect(pos, big.get_size())
+
+    def witness(self, scene: str, state: GameState) -> str | None:
+        """WITNESS when the scene stages him (stage.present) and he isn't the one talking."""
+        if stage.speaker(scene, state) == WITNESS:
+            return None
+        return WITNESS if any(spot.who == WITNESS for spot in stage.present(scene, state)) else None
+
+    def draw_witness(self, canvas: pygame.Surface, scene: str, state: GameState) -> pygame.Rect | None:
+        """The companion, silent, on every page of his scenes: his bust at ×PORTRAIT_SCALE standing on
+        the box's bottom edge like the speaker, his right edge at WITNESS_RIGHT, facing left toward
+        the speaker (flipped if WITNESS_MIRROR). One step darker in WITNESS_DIM_SCENES (dimmed_bust).
+        Drawn before the speaker, who goes on top. Returns where the bust's rect went."""
+        who = self.witness(scene, state)
+        if who is None:
+            return None
+        mood, dim, arm = stage.mood_of(scene, state), scene in WITNESS_DIM_SCENES, stage.arm_of(who, state)
+        bust = figures.bust(who, mood, arm)
+        key = ("witness", who, id(bust), dim)
+        if key not in self.portraits:
+            image = dimmed_bust(who, mood, arm) if dim else bust
+            if WITNESS_MIRROR:
+                image = pygame.transform.flip(image, True, False)
+            big = pygame.transform.scale_by(image, PORTRAIT_SCALE)
+            big.set_colorkey(bust.get_colorkey())
+            self.portraits = {k: v for k, v in self.portraits.items() if k[0] != "witness"}
+            self.portraits[key] = big
+        big = self.portraits[key]
+        pos = (WITNESS_RIGHT - big.get_bounding_rect().right, PORTRAIT_BOTTOM - big.get_height())
         canvas.blit(big, pos)
         return pygame.Rect(pos, big.get_size())
 
@@ -233,16 +313,16 @@ class TextUI:
         return [("ENTER", True), (" o clic para continuar", False)]
 
     def draw_dialogue(self, canvas, scene: str, s: GameState, selected: int, page: int,
-                      typing: float = math.inf) -> None:
+                      typing: float = math.inf, options: bool = True) -> None:
         """The page writes itself behind the cursor; the options show once it is all there, and the
         cursor blinks if the page goes on. The box already has its full size while the text types,
-        so it never jumps."""
+        so it never jumps. Without `options` the last page goes on with ENTER, like any other."""
         spec = script.SCENES[scene]
         p = config.PALETTES[script.resolve(spec.mood, s)]
         layout = self.layout(scene, s)
         page = min(page, len(layout.pages) - 1)
         last = page == len(layout.pages) - 1
-        labels = layout.labels if last else []
+        labels = layout.labels if last and options else []
         lines = layout.pages[page]
         times = dialogue.reveal_times(lines)
         shown = dialogue.typed(times, typing)
@@ -250,8 +330,10 @@ class TextUI:
         box = dialogue.box_rect(layout.kind, len(lines), len(labels), self.story.line)
         speaker = script.resolve(spec.speaker, s)
         style = box_style(speaker, lines)
-        self.draw_shop(canvas, scene, s, p, bust=style == "speech")
-        if style == "speech":  # the box is see-through but dark: the speaker's torso shows, dimmed
+        behind = self.draw_shop(canvas, scene, s, p, bust=style == "speech")
+        # The box is see-through but dark: a torso behind it shows, dimmed. On a speech page always;
+        # on a narration page when the witness stands behind it.
+        if style == "speech" or behind:
             canvas.fill(BOX_SHADE, box, special_flags=pygame.BLEND_RGB_MULT)
         visible = dialogue.visible(lines, shown)
         self.draw_box(canvas, box, speaker, visible, labels if done else [], selected, p, style, layout.kind)
@@ -262,15 +344,19 @@ class TextUI:
         continues = hint[0][0] == "ENTER"  # Penpot D1/D2: "ENTER o clic para continuar" sits on the right
         uikit.hint(canvas, self.body, hint, p, align="right" if continues else "left")
 
-    def draw_shop(self, canvas, scene: str, s: GameState, p, bust: bool = True) -> None:
-        """Behind the box: the view (the hook), the counter and bench, the speaker's portrait, the
-        HUD. `bust` is False on a caption page: nobody on it is talking, so nobody is shown."""
+    def draw_shop(self, canvas, scene: str, s: GameState, p, bust: bool = True) -> bool:
+        """Behind the box: the view (the hook), the counter and bench, the silent witness, the
+        speaker's portrait over him, then the HUD over both. `bust` is False on a caption page:
+        nobody on it is talking, so no speaker is shown (the witness still is: he is in the room).
+        Returns whether a portrait went behind the box."""
         self.draw_background(canvas, scene, s, p)
         if config.BACKDROP != "black":
             backdrop.counter_and_bench(canvas, p)
+        drawn = [self.draw_witness(canvas, scene, s)]
         if bust:
-            self.draw_portrait(canvas, scene, s)
+            drawn.append(self.draw_portrait(canvas, scene, s))
         self.draw_chips(canvas, scene, s, p)
+        return any(drawn)
 
     def draw_box(self, canvas, box: pygame.Rect, speaker: str, lines: list[str], labels: list[str],
                  selected: int, p, style: str = "speech", kind: str = "dialogue") -> None:

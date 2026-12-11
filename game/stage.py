@@ -301,6 +301,15 @@ def bust_person(label: str | None) -> str | None:
     return BUSTS.get((label or "").strip().lower())
 
 
+def arm_of(who: str | None, s: GameState) -> str | None:
+    """Which arm the person wears now: "new" if they got the new one, "old" if they got the
+    repaired spare, None before they have one (their bust shows the missing arm)."""
+    served = {SOLDIER: s.soldier_served, ELDER: s.elder_served}.get(who, False)
+    if not served:
+        return None
+    return "new" if s.first == who else "old"
+
+
 def speaker(scene: str, s: GameState) -> str | None:
     spec = script.SCENES.get(scene)
     return bust_person(script.resolve(spec.speaker, s)) if spec else None
@@ -511,5 +520,5 @@ class Stage:
             return
         clip = canvas.get_clip()
         canvas.set_clip(STAGE_RECT.clip(clip) if clip else STAGE_RECT)
-        canvas.blit(figures.bust(who, mood or mood_of(scene, state)), BUST_POS)
+        canvas.blit(figures.bust(who, mood or mood_of(scene, state), arm_of(who, state)), BUST_POS)
         canvas.set_clip(clip)
