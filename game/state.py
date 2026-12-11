@@ -7,7 +7,6 @@ from game import config
 
 Who = Literal["soldier", "elder"]
 MarkResult = Literal["ok", "bad"]
-Reply = Literal["pay", "truth"]
 Fit = Literal["good", "ok", "poor"]
 Parts = Literal["soldier", "elder", "returned"]
 
@@ -20,13 +19,15 @@ class GameState:
     coal: int = config.FORGE1_COAL
     fit: Optional[Fit] = None            # forge 1 result
     arm_cracked: bool = False            # forge 1 ran out of coal outside the zone
-    first: Optional[Who] = None          # who got the new arm (and the risky attach)
-    spare: Optional[str] = None          # forge 2: "ok", "crack" or "skip" (coal kept for the house)
+    first: Optional[Who] = None          # who got the new arm (chosen in front of everyone)
+    spare: Optional[str] = None          # forge 2: "ok", "ok_slow", "crack" or "skip"
     soldier_served: bool = False
     elder_served: bool = False
+    bribed: bool = False                 # paid the soldier's companion to keep quiet
     inspected: bool = False              # reassembled the rebel's "watch parts": a pistol
     parts: Optional[Parts] = None        # where the pistol parts went
-    misses: int = 0                      # attach 1: bolts locked too tight
-    infected: Optional[Who] = None       # rolled at the end of day 2
+    misses: int = 0                      # attach 1 (the new arm): bolts locked too tight
+    misses2: int = 0                     # attach 2 (the spare): bolts locked too tight
+    infected: tuple[str, ...] = ()       # whose wound got infected, rolled at the end of day 2
     mark: Optional[MarkResult] = None    # only set when the elder got an arm
-    reply: Optional[Reply] = None        # day 3, only when the soldier returns
+    rebels_came: bool = False            # day 3: the rebels brought food and money

@@ -15,14 +15,20 @@ MAX_STEPS = 200
 Choices = tuple[tuple[str, str], ...]  # (scene, option or chance key) for every branch taken
 
 
-def explore(visit: Callable[[str, GameState], None] | None = None) -> Iterator[tuple[Choices, GameState, str, frozenset]]:
+def explore(visit: Callable[[str, GameState], None] | None = None,
+            full: bool = False) -> Iterator[tuple[Choices, GameState, str, frozenset]]:
     """Yield (choices, final state, last scene, scenes visited) for every path through the game.
 
     `visit(scene, state)` is called at every scene, after its roll and before its choice.
+    Options marked `representative=False` (same outcomes, different odds) are skipped
+    unless `full` is set.
     """
     def walk(scene: str, s: GameState, choices: Choices, visited: frozenset, steps: int):
         if steps > MAX_STEPS:
             raise RuntimeError(f"Possible loop near {scene}")
+        if script.SCENES[scene].arrive:
+            s = copy.copy(s)
+            script.SCENES[scene].arrive(s)
         chance = script.SCENES[scene].chance
         if not chance:
             yield from settle(scene, s, choices, visited, steps)
@@ -38,7 +44,7 @@ def explore(visit: Callable[[str, GameState], None] | None = None) -> Iterator[t
         if visit is not None:
             visit(scene, s)
         visited = visited | {scene}
-        options = script.available_options(scene, s) or [None]
+        options = [o for o in script.available_options(scene, s) if full or o.representative] or [None]
         for option in options:
             branch = copy.copy(s)
             made = choices
@@ -56,7 +62,8 @@ def explore(visit: Callable[[str, GameState], None] | None = None) -> Iterator[t
 
 def run_key(s: GameState) -> tuple:
     """What makes two runs different, as far as the rules are concerned."""
-    return (s.mode, s.soldier_served, s.elder_served, s.parts, s.mark, s.infected, s.reply, s.unmet)
+    return (s.mode, s.soldier_served, s.elder_served, s.parts, s.mark, tuple(sorted(s.infected)),
+            s.bribed, s.unmet)
 
 
 def distinct_runs() -> list[tuple[Choices, GameState]]:
@@ -78,6 +85,8 @@ def replay(choices: Choices, stop_at: str | None = None) -> tuple[str, GameState
             return scene, s
         spec = script.SCENES[scene]
         queue = picks.get(scene, [])
+        if spec.arrive:
+            spec.arrive(s)
         if spec.chance:
             key = queue.pop(0)
             next(o for o in spec.chance if o.key == key).effect(s)
@@ -105,9 +114,9 @@ def run_label(s: GameState) -> str:
     if s.mark:
         parts.append(f"marca {s.mark}")
     if s.infected:
-        parts.append(f"infección {s.infected}")
-    if s.reply:
-        parts.append({"pay": "paga", "truth": "verdad"}[s.reply])
+        parts.append("infección " + "+".join({"elder": "anciano", "soldier": "soldado"}[w] for w in s.infected))
+    if rules.refused(s):
+        parts.append("soborno" if s.bribed else "sin soborno")
     if s.unmet:
         parts.append(f"{s.unmet} noche(s) sin comida o calor")
     return ", ".join(parts) + "  ->  " + rules.ending(s)
