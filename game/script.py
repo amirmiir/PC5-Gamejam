@@ -513,7 +513,7 @@ def refusal_text(s: GameState) -> str:
     why = {
         "skip": "Guardas el carbón para tu casa",
         "crack": "El brazo usado se agrietó",
-    }.get(s.spare, "No alcanza el carbón para el brazo usado")
+    }.get(s.spare, "No te alcanza el carbón para reparar el brazo usado")
     if other(s) == SOLDIER:
         witness = "Su compañero lo sostiene en la puerta y te mira. Lo vio todo."
     else:
@@ -567,6 +567,10 @@ def reaction(scene: str, s: GameState) -> tuple[str, str] | None:
 
 # The mark. The stranger shows it once, on the D2_REBEL page that holds MARK_CUE, and keeps it:
 # the mark minigame is from memory. MARK_PROMPT is its header: why now, and where the mark came from.
+# Minigame scenes whose text shows as one dialogue page before the minigame opens (the others
+# draw only their own header). FORGE_2: after the decision, before the bench.
+MINIGAME_INTRO = {"FORGE_2"}
+
 MARK_CUE = "Mírala bien"
 MARK_PROMPT = f"{ELDER_NAME} se va al puesto de control. Antes, graba en su placa la marca que te mostró el rebelde."
 
@@ -672,8 +676,9 @@ SCENES: dict[str, SceneSpec] = {
     ),
     "FORGE_2": SceneSpec(
         "Forja",
-        lambda s: f"Con {config.SPARE_COAL_NEEDED} de carbón puedes reparar el brazo usado para {NAME[other(s)]}. "
-                  "Ese carbón también calienta tu casa.",
+        # Shown as one page before the bench (MINIGAME_INTRO): the decision's "therefore", and both choices.
+        lambda s: f"Para {NAME[other(s)]} queda el brazo usado de debajo del banco. "
+                  f"Puedes repararlo con {config.SPARE_COAL_NEEDED} de carbón, o guardar ese carbón para tu casa.",
         options=(
             Option("ok", f"Reparar: lograda con {config.SPARE_COAL_NEEDED} de carbón", forge2_ok),
             # The same outcome as "ok" after a decent forge (no coal left), so the tests skip it.
