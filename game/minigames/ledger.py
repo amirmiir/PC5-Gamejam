@@ -72,6 +72,18 @@ class LedgerGame(Minigame):
         self.lines = ["food", "heat"] + (["extra"] if extra_max else [])
         self.rects: dict[str, pygame.Rect] = {}
         self.close_rect = pygame.Rect(W - MARGIN - 150, H - 46, 150, 24)
+        audio.cue("sfx_coins_count")  # the savings, counted on the table
+
+    def tick(self, line: str) -> None:
+        """Toggle a line: a tick (and the stove catching, for the heat), or a refusal if it can't be paid."""
+        if self.busy:
+            return
+        if self.model.toggle(line):
+            audio.cue("sfx_tick_box")
+            if line == "heat" and self.model.heat:
+                audio.cue("sfx_stove_on")
+        else:
+            audio.cue("ui_denied")
 
     def close(self) -> None:
         if not self.busy:
@@ -79,8 +91,7 @@ class LedgerGame(Minigame):
 
     def handle_key(self, key):
         if pygame.K_1 <= key < pygame.K_1 + len(self.lines):
-            if not self.busy and self.model.toggle(self.lines[key - pygame.K_1]):
-                audio.cue("sfx_tick_box")
+            self.tick(self.lines[key - pygame.K_1])
         elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
             self.close()
 
@@ -91,8 +102,8 @@ class LedgerGame(Minigame):
             self.close()
             return
         for line, rect in self.rects.items():
-            if rect.collidepoint(point) and self.model.toggle(line):
-                audio.cue("sfx_tick_box")
+            if rect.collidepoint(point):
+                self.tick(line)
 
     def dev_info(self):
         m = self.model

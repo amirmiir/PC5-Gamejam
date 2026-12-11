@@ -7,7 +7,7 @@ import numpy as np
 import pygame
 import pytest
 
-from game import audio, config, cues, explore, script
+from game import audio, config, cues, dialogue, explore, script, stage
 from game.minigames.bench import ORDER, time_for
 from main import App, main
 
@@ -368,3 +368,92 @@ def test_the_mark_modal_slips_its_paper(heard):
             break
         app.on_key(pygame.K_SPACE)
     assert app.mark_modal and "sfx_paper_slip" in heard.cues()
+
+
+# Voices.
+
+def test_a_spoken_page_murmurs_in_its_speakers_voice_once(heard):
+    app = App(start_scene="D1_ELDER")
+    lines = app.ui.page_lines(app.scene, app.state, app.page)
+    label = script.resolve(script.SCENES[app.scene].speaker, app.state)
+    voice = cues.VOICE_CUES.get(stage.bust_person(label))
+    spoken = dialogue.tone(lines[0]) == "speech"
+    babbles = [c for c in heard.cues() if c.startswith("sfx_babble")]
+    assert babbles == ([voice] if spoken and voice else [])
+    heard.calls.clear()
+    app.on_key(pygame.K_SPACE)  # the rest of the page: no new murmur
+    assert not any(c.startswith("sfx_babble") for c in heard.cues())
+
+
+def test_every_spoken_page_on_every_path_has_a_voice_or_none(heard):
+    """The companion and the narration stay quiet; the others murmur in their own voice."""
+    app = App()
+    murmured = set()
+    for scene in ("D1_ELDER", "D1_SOLDIER", "D2_REBEL", "INTERROGATION"):
+        app.enter(scene)
+        for page in range(app.ui.page_count(scene, app.state)):
+            app.page = page
+            heard.calls.clear()
+            app.babble()
+            label = script.resolve(script.SCENES[scene].speaker, app.state)
+            person = stage.bust_person(label)
+            babbles = [c for c in heard.cues() if c.startswith("sfx_babble")]
+            first = app.ui.page_lines(scene, app.state, page)[0]
+            if dialogue.tone(first) == "speech" and person in cues.VOICE_CUES:
+                assert babbles == [cues.VOICE_CUES[person]], (scene, page)
+                murmured.add(babbles[0])
+            else:
+                assert babbles == [], (scene, page)
+    assert murmured  # somebody speaks
+
+
+def test_the_client_strip_barks_once(heard):
+    assert set(cues.BARK_CUES.values()) <= set(audio.KIND)
+    app = App(start_scene="ATTACH_1")
+    line = script.reaction("ATTACH_1", app.state)[1]
+    for _ in range(5):
+        app.update(0.016)
+    assert heard.cues().count(cues.BARK_CUES[line]) == 1
+
+
+# The ledger, the newspapers and the frost.
+
+def test_the_ledger_counts_lights_the_stove_and_refuses_what_it_cant_pay(heard):
+    app = App(start_scene="NIGHT_1")
+    game = app.minigame
+    assert "sfx_coins_count" in heard.cues()
+    if game.model.heat:
+        game.tick("heat")  # off: a tick, no stove
+        assert heard.cues()[-1] == "sfx_tick_box"
+    game.tick("heat")
+    assert heard.cues()[-2:] == ["sfx_tick_box", "sfx_stove_on"] or heard.cues()[-1] == "ui_denied"
+    game.state.coins = 0
+    game.model.food = game.model.heat = False
+    game.tick("food")  # nothing left to pay a dinner with
+    assert heard.cues()[-1] == "ui_denied"
+
+
+def test_putting_the_newspaper_down_turns_its_page(heard):
+    app = App(start_scene="D1_NEWS")
+    heard.calls.clear()
+    app.go()
+    assert "sfx_newspaper_turn" in heard.cues()
+
+
+def test_nights_2_and_3_are_frost_not_night():
+    assert cues.beds("NIGHT_2", "night")[1] == "amb_frost"
+    assert cues.beds("NIGHT_3", "night")[1] == "amb_frost"
+    assert cues.beds("NIGHT_1", "night")[1] == "amb_night"
+
+
+def test_caught_hears_the_volley_before_the_sting():
+    endings = {}
+
+    def visit(scene, s):
+        if scene == "ENDING":
+            endings.setdefault(script.rules.ending(s), cues.scene_cue(scene, s))
+
+    for _ in explore.explore(visit=visit):
+        pass
+    assert endings["lose_caught"] == [("sfx_volley_far", 0.0), ("sting_lose", 2.5)]
+    assert all("sfx_volley_far" not in dict(t) for e, t in endings.items() if e != "lose_caught")

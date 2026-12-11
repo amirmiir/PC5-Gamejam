@@ -13,6 +13,8 @@ TITLE_MUSIC = ("music_title", "music_night")  # the first one with a file plays
 # The bench burns under its day: the forge as ambience (the loop channel is the charge's).
 FORGE_SCENES = ("FORGE_1", "FORGE_2")
 FORGE_AMBIENCE = "amb_forge"
+# Nights 2 and 3 are colder: frost instead of the plain night.
+FROST_SCENES = ("NIGHT_2", "NIGHT_3")
 
 TOOL_CUES = {"rivet": "sfx_tool_rivet", "solder": "sfx_tool_solder", "wire": "sfx_tool_wire", "file": "sfx_tool_file"}
 
@@ -52,7 +54,20 @@ SCENE_CUES = {
     "TIGER": "sting_tiger",
     "NIGHT_3": lambda s: ("sfx_knock_night" if rules.gun_found(s) or rules.tiger(s)
                           else "sfx_cough" if rules.family_lost(s) else None),
-    "ENDING": lambda s: "sting_win" if rules.ending(s).startswith("win") else "sting_lose",
+    "ENDING": lambda s: ("sting_win" if rules.ending(s).startswith("win")
+                         else [("sfx_volley_far", 0.0), ("sting_lose", 2.5)] if rules.ending(s) == "lose_caught"
+                         else "sting_lose"),
+}
+
+# Voices. A spoken page murmurs in its speaker's voice (by stage.bust_person; the companion
+# and the narration stay quiet), and the client strip's line barks once when it shows.
+VOICE_CUES = {"elder": "sfx_babble_elder", "soldier": "sfx_babble_soldier",
+              "rebel": "sfx_babble_rebel", "officer": "sfx_babble_officer"}
+BARK_CUES = {
+    script.GRATEFUL: "sfx_bark_grateful",
+    script.SOLDIER_LINES["envy"]: "sfx_bark_envy",
+    script.SOLDIER_LINES["new"]: "sfx_bark_bitter",
+    script.SOLDIER_LINES["spare"]: "sfx_bark_scoff",
 }
 
 # A sound for a choice, on top of the generic confirm.
@@ -78,4 +93,7 @@ def beds(scene: str, mood: str) -> tuple[tuple[str | None, ...], str | None]:
         return (None,), None
     if scene in FORGE_SCENES:
         return (MUSIC_FOR_MOOD.get(mood),), FORGE_AMBIENCE
-    return (MUSIC_FOR_MOOD.get(mood),), AMBIENCE_FOR_MOOD.get(mood)
+    ambience = AMBIENCE_FOR_MOOD.get(mood)
+    if scene in FROST_SCENES and ambience == "amb_night":
+        ambience = "amb_frost"
+    return (MUSIC_FOR_MOOD.get(mood),), ambience

@@ -7,7 +7,7 @@ That keeps rules.py, flow.py and the exhaustive tests valid.
 
 import pygame
 
-from game import audio, config, script, uikit
+from game import audio, config, cues, script, uikit
 from game.state import GameState
 
 W, H = config.VIRTUAL_W, config.VIRTUAL_H
@@ -32,6 +32,7 @@ class Minigame:
         self._pending: str | None = None
         self._stamp: tuple[str, bool] | None = None
         self._stamp_left = 0.0
+        self._barked = False  # the client strip's line has made its sound
 
     # The end: show a stamp for a moment, then hand the result to the app.
 
@@ -47,6 +48,7 @@ class Minigame:
         return self._stamp is not None
 
     def update(self, dt: float) -> None:
+        self.bark()
         if self._stamp is not None and self.result_key is None:
             self._stamp_left -= dt
             if self._stamp_left <= 0:
@@ -80,6 +82,18 @@ class Minigame:
             return None
         return script.reaction(self.scene, self.state)
 
+    def bark(self) -> None:
+        """Once, when the client strip first shows its line: the man's voice (cues.BARK_CUES)."""
+        if self._barked:
+            return
+        line = self.reaction()
+        if line is None:
+            return
+        self._barked = True
+        sound = cues.BARK_CUES.get(line[1])
+        if sound:
+            audio.cue(sound)
+
     def objective(self) -> str | None:
         """The objective plate on the client strip's right ("PARA EL ANCIANO"), or None."""
         return None
@@ -96,6 +110,7 @@ class Minigame:
 
     def client_strip(self, canvas, ui) -> pygame.Rect | None:
         """The client strip at (16,60) 448×24: the reaction and the objective, or nothing at all."""
+        self.bark()
         return uikit.client_strip(canvas, ui.body, self.palette(), self.reaction(), self.objective())
 
     def button(self, canvas, ui, c, rect: pygame.Rect, label: str, enabled: bool = True) -> None:

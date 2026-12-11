@@ -240,6 +240,24 @@ def test_one_minigame_into_the_next_does_not_fade():
     assert app.scene == "ATTACH_2" and app.fade is None and app.minigame is not None
 
 
+def test_forge_2s_intro_page_fades_into_the_bench():
+    """DECISION -> FORGE_2's intro page (script.MINIGAME_INTRO) at once, both dialogue; SPACE on
+    that page fades into the bench, which starts under the ink."""
+    app = App(start_scene="DECISION", transitions=True)
+    to_choices(app)
+    app.on_key(pygame.K_1)
+    assert app.scene == "FORGE_2" and app.intro and app.fade is None and app.minigame is None
+    to_the_last_page_fade(app)
+    assert app.fade.length == pytest.approx(SHORT)
+    app.update(0.24)
+    assert app.minigame is None  # the page still shows under the ink
+    app.update(0.02)
+    assert app.scene == "FORGE_2" and app.minigame is not None and not app.intro
+    assert all_ink(app)
+    app.update(0.35)
+    assert app.fade is None and not all_ink(app)
+
+
 def test_minigame_fades_need_transitions():
     app = App(start_scene="D1_ELDER")
     for _ in range(40):

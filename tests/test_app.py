@@ -333,3 +333,78 @@ def test_the_bribe_in_the_app():
         app.on_key(pygame.K_SPACE)  # the pages, typed out and turned
     app.on_key(pygame.K_1)
     assert app.state.bribed and app.state.coins == coins - config.BRIBE_COST
+
+
+# A minigame's intro (script.MINIGAME_INTRO): reached in play, FORGE_2 shows its text as a
+# dialogue page first, with no options; SPACE, ENTER or a click on it starts the bench.
+
+from game import dialogue
+from game.rules import ELDER
+
+
+def decide(app, key=pygame.K_1):
+    """Read DECISION to its options and choose (1: the new arm to the elder, the spare to the soldier)."""
+    to_choices(app)
+    app.on_key(key)
+    return app
+
+
+def test_after_the_decision_forge_2_shows_its_text_before_the_bench():
+    app = decide(App(start_scene="DECISION"))
+    assert app.scene == "FORGE_2" and app.intro and app.minigame is None
+    assert app.fade is None  # DECISION -> the intro: two dialogue screens, no fade
+    text = script.resolve(script.SCENES["FORGE_2"].text, app.state)
+    assert " ".join(app.ui.page_lines("FORGE_2", app.state, 0)) == text
+    assert app.options == []  # the bench decides, not a menu
+    app.on_key(pygame.K_1)  # a number key picks nothing here
+    assert app.minigame is None and app.scene == "FORGE_2"
+    app.draw()
+    assert app.ui.option_rects == []
+
+
+def test_space_enter_or_a_click_on_the_intro_page_starts_the_bench():
+    for start in (lambda a: a.on_key(pygame.K_SPACE), lambda a: a.on_key(pygame.K_RETURN),
+                  lambda a: a.on_click(a.to_window((240, 290)))):
+        app = decide(App(start_scene="DECISION"))
+        for _ in range(10):  # the first press types the page out, the next leaves it
+            if app.minigame:
+                break
+            start(app)
+        assert app.scene == "FORGE_2" and app.minigame is not None and not app.intro
+        app.draw()
+
+
+def test_the_intro_page_fits_the_dialogue_box():
+    app = decide(App(start_scene="DECISION"))
+    assert app.state.first == ELDER  # the spare is the soldier's: "el soldado", the longest name
+    lines = app.ui.page_lines("FORGE_2", app.state, 0)
+    assert app.ui.page_count("FORGE_2", app.state) == 1
+    assert len(lines) == 3 and "el soldado" in lines[0]
+    assert len(lines) <= dialogue.lines_per_page("dialogue", app.ui.story.line)
+    width = dialogue.text_width("dialogue")
+    assert all(app.ui.story.width(line) <= width for line in lines)
+
+
+def test_minigames_outside_the_intro_list_start_at_once():
+    assert {"FORGE_1", "ATTACH_1"}.isdisjoint(script.MINIGAME_INTRO)
+    app = App(start_scene="D1_ELDER")
+    for _ in range(40):
+        if app.scene != "D1_ELDER":
+            break
+        app.on_key(pygame.K_SPACE)
+    assert app.scene == "FORGE_1" and app.minigame is not None and not app.intro
+    app = App(start_scene="PARTS")
+    for _ in range(40):
+        if app.scene == "ATTACH_1":
+            break
+        app.on_key(pygame.K_1 if app.options else pygame.K_SPACE)
+    assert app.scene == "ATTACH_1" and app.minigame is not None and not app.intro
+
+
+def test_the_direct_route_and_the_menus_mode_skip_the_intro():
+    app = App(start_scene="FORGE_2")  # --scene forge2 and the F2 menu: straight to the bench
+    assert app.minigame is not None and not app.intro
+    app = decide(App(start_scene="DECISION", menu_minigames=True))
+    assert app.scene == "FORGE_2" and not app.intro and app.minigame is None
+    to_choices(app)  # the menu of its results, as before
+    assert {o.key for o in app.options} >= {"ok", "skip"}

@@ -14,7 +14,8 @@ os.environ.setdefault("SDL_VIDEO_CENTERED", "1")  # a window that changes size s
 
 import pygame
 
-from game import audio, config, cues, display, explore, flow, mainmenu, markmodal, progress, rules, script, settings
+from game import (audio, config, cues, dialogue, display, explore, flow, mainmenu, markmodal, progress, rules,
+                  script, settings, stage)
 from game.dropdown import Dropdown
 from game.fade import Fade
 from game.minigames import MINIGAMES
@@ -118,6 +119,9 @@ class App:
         self._runs = None
         self._labels = None
         self.minigame = None
+        # A scene of script.MINIGAME_INTRO reached in play: its text shows as dialogue pages first,
+        # and its minigame waits until the last page is left (start_intro_minigame).
+        self.intro = False
         # The main menu (game/mainmenu.py), in front of the title scene: None, or the page shown.
         # main() opens on it; App() alone starts at the title, as the tests expect.
         self.main_menu: str | None = mainmenu.MENU if main_menu else None
@@ -188,9 +192,12 @@ class App:
         self.main_menu = None
         self.enter("D3_NEWS")
 
-    def enter(self, scene):
-        """Move to a scene. Chance scenes roll as they start; minigame scenes start their game."""
+    def enter(self, scene, played: bool = False):
+        """Move to a scene. Chance scenes roll as they start; minigame scenes start their game.
+        `played`: reached through play (go), not a jump; then a scene of script.MINIGAME_INTRO
+        shows its text first and its minigame waits (shows_intro)."""
         self.scene = scene
+        self.intro = played and self.shows_intro(scene)
         self.selected = 0
         self.page = 0  # long texts show in pages; the options come on the last one
         self.typing = 0.0  # seconds the page has been writing itself
@@ -213,6 +220,7 @@ class App:
                     break
         self.play_scene_sound(scene)
         self.start_minigame()
+        self.babble()
 
     def record_ending(self):
         """Count this game's ending, once, and save it (game/progress.py)."""
@@ -240,9 +248,25 @@ class App:
         (menu_minigames, a dev mode: those menus don't fade either)."""
         return bool(script.SCENES[scene].minigame) and not self.menu_minigames
 
+    def shows_intro(self, scene: str) -> bool:
+        """Reached in play, the scene shows its text as dialogue pages before its minigame
+        (script.MINIGAME_INTRO; FORGE_2's decision text before the bench). The pages have no
+        options: the minigame decides."""
+        return scene in script.MINIGAME_INTRO and self.plays_minigame(scene)
+
+    def opens_as_minigame(self, scene: str) -> bool:
+        """Reached in play, the scene's first screen is its minigame (not an intro page)."""
+        return self.plays_minigame(scene) and not self.shows_intro(scene)
+
+    def start_intro_minigame(self):
+        """The intro's last page is left: its minigame starts (under the ink when transitions are on)."""
+        audio.cue("ui_text_advance")
+        self.intro = False
+        self.start_minigame()
+
     def start_minigame(self):
         spec = script.SCENES[self.scene]
-        use_game = self.plays_minigame(self.scene)
+        use_game = self.plays_minigame(self.scene) and not self.intro
         extra = {"note": self.mark_note} if spec.minigame == "mark" else {}  # the plate M3a showed
         self.minigame = MINIGAMES[spec.minigame](self.state, self.scene, **extra) if use_game else None
 
@@ -257,9 +281,9 @@ class App:
 
     @property
     def options(self):
-        """The choices on screen: none during a minigame, before the text's last page, or while
-        that page is still writing itself."""
-        if self.minigame or not self.on_last_page or not self.typed_out:
+        """The choices on screen: none during a minigame or its intro pages, before the text's
+        last page, or while that page is still writing itself."""
+        if self.minigame or self.intro or not self.on_last_page or not self.typed_out:
             return []
         return script.available_options(self.scene, self.state)
 
@@ -272,9 +296,11 @@ class App:
             self.mark_modal = self.mark_shown = True  # M3a over this page; closing it turns the page
             audio.cue("ui_text_advance")
             audio.cue("sfx_paper_slip")  # the stranger slides the paper across
+        elif self.on_last_page and self.intro:
+            self.through_ink(self.start_intro_minigame, **MINIGAME_FADE)  # the intro's page into its bench
         elif self.on_last_page:
             nxt = flow.next_scene(self.state, self.scene)
-            if nxt is not None and self.plays_minigame(nxt) and not self.plays_minigame(self.scene):
+            if nxt is not None and self.opens_as_minigame(nxt) and not self.plays_minigame(self.scene):
                 self.through_ink(self.go, **MINIGAME_FADE)  # into the bench: the minigame starts under the ink
             else:
                 self.go()
@@ -282,6 +308,20 @@ class App:
             self.page += 1
             self.typing = 0.0
             audio.cue("ui_text_advance")
+            self.babble()
+
+    def babble(self):
+        """A page starts: if its first line is spoken, a murmur in the speaker's voice (cues.VOICE_CUES;
+        nothing for the companion or the narration). Once per page."""
+        if self.minigame or self.ui.is_newspaper(self.scene, self.state):
+            return
+        lines = self.ui.page_lines(self.scene, self.state, self.page)
+        if not lines or dialogue.tone(lines[0]) != "speech":
+            return
+        label = script.resolve(script.SCENES[self.scene].speaker, self.state)
+        voice = cues.VOICE_CUES.get(stage.bust_person(label))
+        if voice:
+            audio.cue(voice)
 
     def shows_mark(self) -> bool:
         """The page on screen is D2_REBEL's mark page (it holds script.MARK_CUE) and the mark
@@ -297,13 +337,15 @@ class App:
         self.advance()
 
     def go(self, option=None):
+        if self.ui.is_newspaper(self.scene, self.state):
+            audio.cue("sfx_newspaper_turn")  # the paper is put down
         if option is None:
             audio.cue("ui_text_advance")
         else:
             option.effect(self.state)
         nxt = flow.next_scene(self.state, self.scene)
         if nxt is not None:
-            self.enter(nxt)
+            self.enter(nxt, played=True)
 
     def choose(self, index):
         if 0 <= index < len(self.options):
@@ -337,7 +379,7 @@ class App:
             self.minigame = None
             self.go(option)
 
-        if nxt is not None and not self.plays_minigame(nxt):
+        if nxt is not None and not self.opens_as_minigame(nxt):
             self.through_ink(leave, **MINIGAME_FADE)
         else:
             leave()
@@ -758,7 +800,8 @@ class App:
             self.minigame.draw(self.canvas, self.ui, c)
             self.ui.option_rects = []
         else:
-            self.ui.draw(self.canvas, self.scene, self.state, self.selected, self.page, self.typing)
+            self.ui.draw(self.canvas, self.scene, self.state, self.selected, self.page, self.typing,
+                         options=not self.intro)
             if self.mark_modal:
                 self.ui.option_rects = []
                 palette = config.PALETTES[script.resolve(script.SCENES[self.scene].mood, self.state)]
