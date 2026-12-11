@@ -9,6 +9,7 @@ import pygame
 import pytest
 
 from game import config, explore, script, uikit
+from game.minigames import fit
 from game.minigames.attach import AttachGame
 from game.minigames.base import CONTENT_Y, STRIP_RULES_Y, TITLE_Y
 from game.minigames.bench import BenchGame
@@ -91,6 +92,19 @@ def light_pixels(app, p, x0, x1):
     return sum(at(app, x, y) == p[uikit.LIGHT] for x in range(x0, x1) for y in range(66, 77))
 
 
+def assert_fit_strip(app, p, speaker, line):
+    """The fitting's strip (Penpot M2): the name uppercase on an accent plate at (9,92), the line in
+    the story font, ink, in a light box from (9,107) to (329,130), one row."""
+    name_w = app.ui.body.width(speaker.upper()) + 8
+    assert at(app, 9, 92) == at(app, 9 + name_w - 1, 102) == p[uikit.ACCENT]   # the name plate
+    assert at(app, 9 + name_w, 92) == p[uikit.INK]
+    box = fit.LINE_BOX
+    assert at(app, box.x, box.y) == at(app, box.right - 1, box.bottom - 1) == p[uikit.LIGHT]
+    ink = lambda x0, x1: sum(at(app, x, y) == p[uikit.INK] for x in range(x0, x1) for y in range(box.y, box.bottom))
+    end = box.x + 4 + app.ui.story.width(line)
+    assert ink(box.x, end) > 40 and ink(end + 1, box.right) == 0
+
+
 @pytest.mark.parametrize("key", sorted(EXPECTED, key=str), ids=lambda k: f"{k[0]}-{k[1]}-{'both' if k[2] else 'one'}")
 def test_the_strip_shows_what_script_reaction_returns(key):
     scene, s = key[0], ROUTES[key][0]
@@ -105,6 +119,9 @@ def test_the_strip_shows_what_script_reaction_returns(key):
             assert at(app, x, y) == at(app, *BG), (x, y)
         return
     speaker, line = EXPECTED[key]
+    if isinstance(game, FitGame):  # the fitting has the board's own strip (Penpot M2)
+        assert_fit_strip(app, p, speaker, line)
+        return
     assert at(app, 16, 60) == p[uikit.SHADOW] and at(app, 17, 61) == p[uikit.INK]
     name_w = app.ui.body.width(speaker.upper()) + 8
     assert at(app, 22, 66) == at(app, 22 + name_w - 1, 76) == p[uikit.ACCENT]   # the name plate
@@ -120,10 +137,11 @@ def test_the_line_goes_when_the_result_stamp_shows(key):
     app = start(scene, s)
     app.update(3.0)  # it never types: the same frame after a while
     app.draw()
-    assert at(app, 22, 66) == app.minigame.palette()[uikit.ACCENT]
+    plate = (12, 93) if scene.startswith("ATTACH") else (22, 66)  # the fitting's strip is the board's (M2)
+    assert at(app, *plate) == app.minigame.palette()[uikit.ACCENT]
     app.minigame.finish(script.SCENES[scene].options[0].key, "LISTO")
     app.draw()
-    assert at(app, 17, 61) == at(app, 22, 66) == at(app, *BG)
+    assert at(app, 17, 61) == at(app, *plate) == at(app, *BG)
 
 
 def test_the_needle_fallback_has_the_strip_too():
